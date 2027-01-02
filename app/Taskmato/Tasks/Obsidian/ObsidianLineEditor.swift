@@ -146,8 +146,7 @@ nonisolated enum ObsidianLineEditor {
     var lines = lines
     let target = try lineRange(for: identity, in: lines, ref: nativeID)
     let taskIndex = target.taskIndex
-    var original = lines[taskIndex]
-    let schedule = ObsidianTaskParser().extractSchedule(from: &original)
+    let schedule = ObsidianTaskParser().preservedSchedule(from: lines[taskIndex], for: draft.title)
     let currentSection = section(ofLineAt: taskIndex, in: lines)
     let isSameFile = targetList == identity.fileRelativePath
 
@@ -477,7 +476,6 @@ nonisolated private func formatLines(
     priority: draft.priority,
     startDate: schedule?.startDate,
     scheduledDate: schedule?.scheduledDate,
-    scheduledMarker: schedule?.scheduledMarker ?? "⏰",
     dueDate: draft.dueDate,
     indent: indent
   )

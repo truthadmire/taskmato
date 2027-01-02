@@ -193,29 +193,103 @@ struct ObsidianCharacterizationTests {
     #expect(tasks.last?.notes == nil)
   }
 
-  /// The edit sheet has no controls for the task's scheduled and start dates.
-  @Test(arguments: ["⏰", "⏳"])
-  func regression_editKeepsScheduledAndStartDates(marker: String) async throws {
+  /// A title edit can also clear the due date without dropping the hidden fields.
+  @Test func regression_editKeepsScheduledAndStartDates() async throws {
     let vault = try makeVault()
     defer { try? FileManager.default.removeItem(at: vault) }
-    let line = "- [ ] Plan \(marker) 2026-01-05 🛫 2026-01-04 📅 2026-01-09"
+    let line = "- [ ] Plan ⏰ 2026-01-05 🛫 2026-01-04 📅 2026-01-09"
     try write(line, at: "tasks.md", in: vault)
     let provider = makeProvider(vaultURL: vault)
     let task = try #require((try await provider.tasks(in: nil)).first)
     #expect(task.scheduledDate != nil)
     #expect(task.startDate != nil)
-
     var draft = unchangedDraft(for: task)
     try await provider.updateTask(task.id, draft: draft)
-
     let saved = try read("tasks.md", in: vault)
-    let dates = "🛫 2026-01-04 \(marker) 2026-01-05"
+    let dates = "🛫 2026-01-04 ⏰ 2026-01-05"
     #expect(saved == "- [ ] Plan \(dates) 📅 2026-01-09")
+
     let edited = try #require(parse(saved).first)
     draft.title = "Revised"
     draft.dueDate = nil
     try await provider.updateTask(edited.id, draft: draft)
-
     #expect(try read("tasks.md", in: vault) == "- [ ] Revised \(dates)")
+  }
+
+  @Test(arguments: ["⏳", "⏰", "🛫"], ["2026-13-05", "2026-02-30", "2026-01-055"])
+  func editPreservesInvalidScheduleText(marker: String, date: String) async throws {
+    let title = "Plan \(marker) \(date)"
+    let task = try #require(parse("- [ ] \(title)").first)
+    #expect(task.title == title)
+    #expect(task.scheduledDate == nil)
+    #expect(task.startDate == nil)
+    try await checkRepeatedEdits(title, expected: title)
+  }
+
+  @Test(arguments: ["⏳", "⏰", "🛫"])
+  func editKeepsBlockIDLast(marker: String) async throws {
+    let title = "Plan \(marker) 2026-01-05 ^abc-123"
+    try await checkRepeatedEdits(title, expected: title)
+    let original = "Plan ⏫ \(marker) 2026-01-05 📅 2026-01-09 ^abc123"
+    let expected = marker == "⏳" ? "Plan ⏳ 2026-01-05 ⏫ 📅 2026-01-09 ^abc123" : original
+    try await checkRepeatedEdits(original, expected: expected)
+  }
+
+  @Test(arguments: ["⏳", "⏰", "🛫"])
+  func editReplacesScheduleTypedIntoTitle(marker: String) async throws {
+    let revised = "Plan \(marker) 2026-02-01"
+    try await checkRepeatedEdits(
+      "Plan \(marker) 2026-01-05", replacingTitle: revised, expected: revised)
+  }
+
+  @Test func editHourglassAndStartDateRoundTrip() async throws {
+    let example = "Plan ⏳ 2026-01-05 🛫 2026-01-04 📅 2026-01-09"
+    try await checkRepeatedEdits(example, expected: example)
+    try await checkRepeatedEdits(
+      "Plan ⏰ 2026-01-05 🛫 2026-01-04", replacingTitle: "Plan ⏳ 2026-02-01",
+      expected: "Plan ⏳ 2026-02-01 🛫 2026-01-04")
+  }
+
+  @Test(arguments: ["🛫", "⏰"])
+  func editPreservesDuplicateScheduleText(marker: String) async throws {
+    let original = "Plan \(marker) 2026-01-05 \(marker) 2026-01-07 ^ref"
+    try await checkRepeatedEdits(original, expected: original)
+  }
+
+  @Test func editKeepsHourglassVisibleThroughCutAndPaste() async throws {
+    let vault = try makeVault()
+    defer { try? FileManager.default.removeItem(at: vault) }
+    let title = "Plan ⏳ 2026-01-05"
+    try write("- [ ] \(title)", at: "tasks.md", in: vault)
+    try write("", at: "other.md", in: vault)
+    let provider = makeProvider(vaultURL: vault)
+    let task = try #require((try await provider.tasks(in: nil)).first)
+    #expect(task.title == title)
+    let clipboard = TaskClipboardService()
+    let data = try JSONEncoder().encode(clipboard.payload(for: task))
+    try await provider.deleteTask(task.id)
+    let payload = try JSONDecoder().decode(TaskClipboardPayload.self, from: data)
+    let draft = clipboard.draft(from: payload, listID: "other.md", format: .markdown)
+    _ = try await provider.addTask(draft)
+    #expect(try read("tasks.md", in: vault).isEmpty)
+    #expect(try read("other.md", in: vault) == "- [ ] \(title)")
+  }
+
+  /// Reload the saved line before each edit, as reopening the edit sheet would.
+  private func checkRepeatedEdits(
+    _ original: String, replacingTitle: String? = nil, expected: String
+  ) async throws {
+    let vault = try makeVault()
+    defer { try? FileManager.default.removeItem(at: vault) }
+    try write("- [ ] \(original)", at: "tasks.md", in: vault)
+    let provider = makeProvider(vaultURL: vault)
+    for pass in 0..<3 {
+      let task = try #require((try await provider.tasks(in: nil)).first)
+      #expect(!task.title.contains("  "))
+      var draft = unchangedDraft(for: task)
+      if pass == 0, let replacingTitle { draft.title = replacingTitle }
+      try await provider.updateTask(task.id, draft: draft)
+      #expect(try read("tasks.md", in: vault) == "- [ ] \(expected)")
+    }
   }
 }

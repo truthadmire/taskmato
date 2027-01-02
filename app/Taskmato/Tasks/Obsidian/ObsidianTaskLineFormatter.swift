@@ -24,8 +24,7 @@ nonisolated struct ObsidianTaskLineFormatter: Sendable {
   ///   - orderedNumber: The literal list number to emit for ordered tasks, or `nil` for unordered.
   ///   - priority: Appended as the matching priority emoji, omitted for `.none`.
   ///   - startDate: Appended as `🛫 yyyy-MM-dd`, when present.
-  ///   - scheduledDate: Appended with the scheduled marker, when present.
-  ///   - scheduledMarker: Preserve an existing `⏳` or use Taskmato's default `⏰`.
+  ///   - scheduledDate: Appended as `⏰ yyyy-MM-dd`, when present.
   ///   - dueDate: Appended as `📅 yyyy-MM-dd`, when present.
   ///   - indent: Leading whitespace written before the list marker.
   /// - Returns: The formatted task line, with no trailing newline.
@@ -36,12 +35,19 @@ nonisolated struct ObsidianTaskLineFormatter: Sendable {
     priority: TaskPriority = .none,
     startDate: Date? = nil,
     scheduledDate: Date? = nil,
-    scheduledMarker: String = "⏰",
     dueDate: Date? = nil,
     indent: String = ""
   ) -> String {
     let prefix = orderedNumber.map { "\($0)." } ?? "-"
-    var line = "\(indent)\(prefix) [\(checkbox)] \(title.trimmingCharacters(in: .whitespaces))"
+    var text = title.trimmingCharacters(in: .whitespaces)
+    // Obsidian resolves a block ID only at the end of the line.
+    var blockID = ""
+    if let range = text.range(of: #"(?:^|\s+)\^[a-zA-Z0-9-]+$"#, options: .regularExpression) {
+      blockID = " " + text[range].trimmingCharacters(in: .whitespaces)
+      text.removeSubrange(range)
+    }
+    var line = "\(indent)\(prefix) [\(checkbox)]"
+    if !text.isEmpty { line += " \(text)" }
 
     if let emoji = Self.priorityEmoji(for: priority) {
       line += " \(emoji)"
@@ -50,12 +56,12 @@ nonisolated struct ObsidianTaskLineFormatter: Sendable {
       line += " 🛫 \(dateString(startDate))"
     }
     if let scheduledDate {
-      line += " \(scheduledMarker) \(dateString(scheduledDate))"
+      line += " ⏰ \(dateString(scheduledDate))"
     }
     if let dueDate {
       line += " 📅 \(dateString(dueDate))"
     }
-    return line
+    return line + blockID
   }
 
   /// Formats `notes` as 4-space-indented continuation lines following a task line, matching how

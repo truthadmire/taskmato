@@ -405,61 +405,80 @@ nonisolated struct ObsidianTaskParser: Sendable {
   private static func extractPriority(from text: inout String) -> TaskPriority {
     for (emoji, priority) in Self.priorityEmojis {
       if let range = text.range(of: emoji) {
-        text.removeSubrange(range)
+        removeField(range, from: &text)
         return priority
       }
     }
     return .none
   }
 
-  /// Removes `emoji YYYY-MM-DD` from `text` and returns the date string, or `nil` if absent.
-  private static func extractDateString(emoji: String, from text: inout String) -> String? {
-    let pattern = "\(emoji) (\\d{4}-\\d{2}-\\d{2})"
-    guard let regex = try? NSRegularExpression(pattern: pattern),
-      let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-      let dateRange = Range(match.range(at: 1), in: text),
-      let fullRange = Range(match.range, in: text)
-    else { return nil }
-
-    let dateString = String(text[dateRange])
-    text.removeSubrange(fullRange)
-    return dateString
+  /// Remove the extra separator left between words, without normalizing the rest of the title.
+  private static func removeField(_ range: Range<String.Index>, from text: inout String) {
+    var end = range.upperBound
+    let followsSpace = text[..<range.lowerBound].last?.isWhitespace == true
+    if followsSpace, end < text.endIndex, text[end].isWhitespace {
+      end = text.index(after: end)
+    }
+    text.removeSubrange(range.lowerBound..<end)
   }
 
   /// Returns the title of a task line, parsed exactly as the item builders do.
   static func parsedTitle(ofTaskLine rawLine: String) -> String {
+    let parser = ObsidianTaskParser()
     var text = ObsidianTaskIdentity.stripTaskMarker(from: droppingCarriageReturn(rawLine))
-    if isCompletedTask(rawLine) { _ = extractDateString(emoji: "✅", from: &text) }
+    if isCompletedTask(rawLine) { _ = parser.extractDate(emoji: "✅", from: &text) }
     _ = extractPriority(from: &text)
-    _ = extractDateString(emoji: "📅", from: &text)
-    _ = ObsidianTaskParser().extractSchedule(from: &text)
+    _ = parser.extractDate(emoji: "📅", from: &text)
+    _ = parser.extractSchedule(from: &text)
     return text.trimmingCharacters(in: .whitespaces)
   }
 
-  /// The dates the edit sheet does not expose, including the vault's choice of scheduled marker.
+  /// The two date fields hidden from the edit sheet. Keep ⏳ in the visible title so it still
+  /// participates in title matching and travels through the clipboard.
   nonisolated struct Schedule {
     let startDate: Date?
     let scheduledDate: Date?
-    let scheduledMarker: String
   }
 
-  /// Removes the start and scheduled fields from a task line for parsing or rewriting.
+  /// Removes the hidden fields when parsing a task.
   func extractSchedule(from text: inout String) -> Schedule {
     let scheduled = extractDate(emoji: "⏰", from: &text)
-    let hourglass = scheduled == nil ? extractDate(emoji: "⏳", from: &text) : nil
-    return Schedule(
-      startDate: extractDate(emoji: "🛫", from: &text),
-      scheduledDate: scheduled ?? hourglass,
-      scheduledMarker: hourglass == nil ? "⏰" : "⏳")
+    return Schedule(startDate: extractDate(emoji: "🛫", from: &text), scheduledDate: scheduled)
   }
 
-  /// Removes `emoji YYYY-MM-DD` from `text` and returns the parsed `Date`, or `nil` if absent/malformed.
+  /// A date typed into the title replaces the corresponding hidden field on the source line.
+  func preservedSchedule(from line: String, for title: String) -> Schedule {
+    var original = line
+    var draft = title
+    let stored = extractSchedule(from: &original)
+    let typed = extractSchedule(from: &draft)
+    let hourglass = extractDate(emoji: "⏳", from: &draft)
+    let newHourglass = hourglass != nil && hourglass != extractDate(emoji: "⏳", from: &original)
+    return Schedule(
+      startDate: typed.startDate == nil ? stored.startDate : nil,
+      scheduledDate: typed.scheduledDate == nil && !newHourglass ? stored.scheduledDate : nil)
+  }
+
+  /// Remove a field only if its entire date is valid. The formatter can roll February 30
+  /// into March, which would silently change the date on the next save.
   private func extractDate(emoji: String, from text: inout String) -> Date? {
-    guard let dateString = Self.extractDateString(emoji: emoji, from: &text) else { return nil }
+    guard text.contains(emoji) else { return nil }
+    let pattern = "\(emoji) [0-9]{4}-[0-9]{2}-[0-9]{2}(?=\\s|$)"
+    guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+    // Do not choose between two dates of the same kind. Leave both in the editable title.
+    let tail = text[range.upperBound...]
+    if tail.contains(emoji), tail.range(of: pattern, options: .regularExpression) != nil {
+      return nil
+    }
+    let value = String(text[range].suffix(10))
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withFullDate]
     formatter.timeZone = timeZone
-    return formatter.date(from: dateString)
+    guard let date = formatter.date(from: value), formatter.string(from: date) == value else {
+      return nil
+    }
+    Self.removeField(range, from: &text)
+    return date
   }
 
   private func obsidianURL(vaultName: String, filePath: String) -> URL? {

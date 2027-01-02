@@ -314,7 +314,7 @@ struct ObsidianProviderWritableTests {
     try write(
       """
       ## Section A
-      - [ ] Move me ⏳ 2026-01-05
+      - [ ] Move me ⏰ 2026-01-05
 
       ## Section B
       4. [x] Existing
@@ -331,7 +331,7 @@ struct ObsidianProviderWritableTests {
 
       ## Section B
       4. [x] Existing
-      5. [ ] Move me ⏳ 2026-01-05
+      5. [ ] Move me ⏰ 2026-01-05
       """
     #expect(content == expected)
   }
